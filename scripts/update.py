@@ -21,17 +21,21 @@ S.headers.update({
 
 def get(url, params):
     last_error = None
+    is_tpex = 'tpex.org.tw' in url
 
     for attempt in range(1, 4):
         try:
-            time.sleep(3 * attempt)
+            # 櫃買中心使用較長的請求間隔
+            delay = 10 * attempt if is_tpex else 3 * attempt
+            time.sleep(delay)
 
             print(f'[REQUEST {attempt}/3] {url}', flush=True)
 
             r = S.get(
                 url,
                 params=params,
-                timeout=45
+                timeout=(15, 90 if is_tpex else 45),
+                headers={'Connection': 'close'}
             )
 
             print(f'[URL] {r.url}', flush=True)
@@ -44,7 +48,10 @@ def get(url, params):
 
             r.raise_for_status()
 
-            if params.get('response') == 'json' or params.get('o') == 'json':
+            if (
+                params.get('response') == 'json'
+                or params.get('o') == 'json'
+            ):
                 r.json()
 
             return r
