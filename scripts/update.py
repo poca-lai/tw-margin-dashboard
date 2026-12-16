@@ -64,7 +64,7 @@ def roc(d): return f'{d.year-1911}/{d.month:02}/{d.day:02}'
 def dateparse(v):
     a,b,c=map(int,str(v).strip().split('/')); return dt.date(a+1911 if a<1911 else a,b,c)
 def indices(month):
-    j=get('https://www.twse.com.tw/rwd/zh/afterTrading/MI_5MINS_HIST',{'date':month.strftime('%Y%m%d'),'response':'json'}).json()
+    j=get('https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST',{'date':month.strftime('%Y%m%d'),'response':'json'}).json()
     if j.get('stat')!='OK': raise ValueError(j.get('stat'))
     return {dateparse(r[0]):number(r[4]) for r in j['data']}
 def otc_indices(month):
