@@ -113,7 +113,13 @@ def update(out):
         ix['taiex'].update(indices(month));ix['otc'].update(otc_indices(month));month=(month.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
     days=sorted(d for d in ix['taiex'] if start<=d<=today)
     for d in days:
-        if d not in ix['otc']: raise ValueError(f'OTC index missing {d}')
+        if d not in ix['otc']:
+            print(
+                f'[WAIT] OTC index missing {d}, '
+                'waiting for official data publication.',
+                flush=True
+            )
+            break
         key=d.isoformat(); amounts={k:margin(d,k) for k in out}
         for k,f in out.items():
             f.loc[key,['收盤指數','融資餘額']]=[ix[k][d],amounts[k][0]]
