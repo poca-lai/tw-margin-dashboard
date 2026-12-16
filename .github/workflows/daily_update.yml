@@ -1,0 +1,50 @@
+name: Daily margin dashboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: '只部署既有資料，不抓取網路'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 14,15,16 * * 1-5'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: margin-dashboard
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -r requirements.txt
+
+      - run: python scripts/update.py ${{ inputs.build_only && '--build-only' || '' }}
+
+      - name: Save history
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data
+          git diff --cached --quiet || (git commit -m 'Update margin history' && git push)
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+
+      - uses: actions/deploy-pages@v4
