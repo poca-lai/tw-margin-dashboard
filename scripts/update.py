@@ -6,10 +6,56 @@ import requests
 from bs4 import BeautifulSoup
 ROOT=Path(__file__).resolve().parents[1]
 BASE='2026-10-06'
-S=requests.Session(); S.headers['User-Agent']='Mozilla/5.0 (compatible; TaiwanMarginDashboard/1.0)'
-def get(url,params):
-    time.sleep(2)
-    r=S.get(url,params=params,timeout=45); r.raise_for_status(); return r
+S = requests.Session()
+
+S.headers.update({
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0.0.0 Safari/537.36'
+    ),
+    'Accept': 'application/json, text/html, */*',
+    'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8'
+})
+
+
+def get(url, params):
+    last_error = None
+
+    for attempt in range(1, 4):
+        try:
+            time.sleep(3 * attempt)
+
+            print(f'[REQUEST {attempt}/3] {url}', flush=True)
+
+            r = S.get(
+                url,
+                params=params,
+                timeout=45
+            )
+
+            print(f'[URL] {r.url}', flush=True)
+            print(f'[HTTP] {r.status_code}', flush=True)
+            print(
+                f'[CONTENT TYPE] {r.headers.get("Content-Type")}',
+                flush=True
+            )
+            print(f'[RESPONSE] {r.text[:300]}', flush=True)
+
+            r.raise_for_status()
+
+            if params.get('response') == 'json' or params.get('o') == 'json':
+                r.json()
+
+            return r
+
+        except (requests.RequestException, ValueError) as e:
+            last_error = e
+            print(f'[ERROR] {e}', flush=True)
+
+    raise RuntimeError(
+        f'Data request failed: {url} | {last_error}'
+    )
 
 def number(v):
     x=float(str(v).replace(',','').strip()); assert x>0; return x
