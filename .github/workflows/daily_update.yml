@@ -7,6 +7,7 @@ on:
         description: '只部署既有資料，不抓取網路'
         type: boolean
         default: false
+
   schedule:
     - cron: '0 14,15,16 * * 1-5'
 
@@ -22,24 +23,69 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - run: pip install -r requirements.txt
+      - name: Install dependencies
+        run: pip install -r requirements.txt
 
-      - run: python scripts/update.py ${{ inputs.build_only && '--build-only' || '' }}
-
-      - name: Save history
+      - name: Configure Git
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data
-          git diff --cached --quiet || (git commit -m 'Update margin history' && git push)
+
+      - name: Update and save history
+        shell: bash
+        env:
+          BUILD_ONLY: ${{ inputs.build_only && '--build-only' || '' }}
+        run: |
+          set -e
+
+          for attempt in 1 2 3; do
+            echo "Update attempt $attempt"
+
+            # 取得遠端最新版本
+            git fetch origin main
+            git reset --hard origin/main
+
+            # 使用最新歷史資料重新更新
+            python scripts/update.py $BUILD_ONLY
+
+            git add data
+
+            # 沒有資料變動，不需要 Commit
+            if git diff --cached --quiet; then
+              echo "No history changes"
+              exit 0
+            fi
+
+            git commit -m 'Update margin history'
+
+            # 嘗試推送
+            if git push origin HEAD:main; then
+              echo "History updated successfully"
+              exit 0
+            fi
+
+            echo "Push failed. Refreshing remote data."
+
+            if [ "$attempt" -lt 3 ]; then
+              sleep 15
+            fi
+          done
+
+          echo "Failed to push after 3 attempts"
+          exit 1
 
       - uses: actions/configure-pages@v5
 
