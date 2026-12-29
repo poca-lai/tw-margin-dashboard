@@ -59,7 +59,16 @@ jobs:
             git reset --hard origin/main
 
             # 使用最新歷史資料重新更新
-            python scripts/update.py $BUILD_ONLY
+            rm -f website/index.html
+
+            python -u scripts/update.py $BUILD_ONLY
+            
+            if [ ! -s website/index.html ]; then
+                echo "ERROR: Website generation failed"
+                exit 1
+            fi
+            
+            echo "Website generated successfully"
 
             git add data
 
