@@ -44,13 +44,15 @@ def credit(d,k):
         if not r: continue
         label=re.sub(r'\s','',r[0]); kind=None
         if re.fullmatch(r'融資(?:金額|金)[（(][仟千]元[）)]',label): kind='融資餘額'
-        if re.fullmatch(r'融券(?:張數)?[（(]張[）)]',label): kind='融券餘額'
+        if re.fullmatch(r'融券(?:張數)?[（(](?:張|交易單位)[）)]',label): kind='融券餘額'
         if kind:
             vals=[num(x) for x in r[1:] if re.fullmatch(r'[\d,]+',x)]
             if len(vals)!=5: raise ValueError(f'Unexpected credit row {r}')
             scale=100000 if kind=='融資餘額' else 1
             found[kind]=(vals[4]/scale, vals[3 if k=='taiex' else 0]/scale)
     if '融資餘額' not in found: raise ValueError(f'Margin missing {k} {d}')
+    if '融券餘額' not in found:
+        print(f'[WAIT SHORT] {k} {d}: labels={[r[0] for r in rows(s) if r and r[0].startswith("融券")][:10]}',flush=True)
     return found
 
 def foreign(d,k):
@@ -63,13 +65,16 @@ def foreign(d,k):
         # Never infer an unknown currency scale for OTC.
         unit=1e8 if k=='taiex' else None
         if k=='otc':
+            header=re.sub(r'\s','', ' '.join(c.get_text(' ',strip=True) for c in table.select('th')))
+            if re.search(r'買進金額[（(]元[）)]',header) and re.search(r'賣出金額[（(]元[）)]',header): unit=1e8
             for pat,scale in [(r'單位\s*[:：]?\s*[仟千]元',1e5),(r'單位\s*[:：]?\s*百萬元',100),(r'單位\s*[:：]?\s*元',1e8)]:
                 if re.search(pat,text): unit=scale; break
         for r in rows(table):
             if len(r)!=4: continue
             label=re.sub(r'\s','',r[0]);
             if not ('外資' in label or '外國' in label) or ('自營商' in label and not ('不含' in label or '不包括' in label)): continue
-            if unit is None: raise ValueError('OTC foreign currency unit not confirmed')
+            if k=='otc' and not re.search(r'不(?:含|包括).*自營',label): continue
+            if unit is None: raise ValueError(f'OTC foreign currency unit not confirmed; header={header}')
             a,b,c=map(num,r[1:]);
             if a<0 or b<0 or abs(a-b-c)>1: raise ValueError(f'Foreign totals inconsistent {r}')
             return dict(zip(RAW[3:6],[a/unit,b/unit,c/unit]))
