@@ -9,17 +9,83 @@ def build(out):
     for k,f in out.items():
         m,mid=('上市','tw') if k=='taiex' else ('上櫃','ot'); d=f.reset_index(); r=d.iloc[-1]
         hover=['<br>'.join(f'{c}: {v:,.2f}' if pd.notna(v) else f'{c}: —' for c,v in row.items() if c!='日期') for _,row in d.iterrows()]
-        def chart(title,keys,line=False,dual=False):
+        def chart(title, keys, line=False, dual=False):
             nonlocal first
-            fig=make_subplots(specs=[[{'secondary_y':True}]]) if dual else go.Figure()
-            for i,c in enumerate(keys):
-                opts=dict(x=d['日期'],y=d[c],name=c,text=hover,hovertemplate='%{x}<br>%{text}<extra></extra>')
-                trace=go.Scatter(**opts,mode='lines+markers',connectgaps=False) if line else go.Bar(**opts,marker_color=['#d9363e' if v>=0 else '#16834b' for v in d[c]] if len(keys)==1 else None)
-                if dual: fig.add_trace(trace,secondary_y=i==1)
-                else: fig.add_trace(trace)
-            if dual: fig.update_yaxes(title_text='億元',secondary_y=False); fig.update_yaxes(title_text='%',secondary_y=True)
-            fig.update_layout(title=title,template='plotly_white',height=370,barmode='group',xaxis={'type':'category','nticks':12},margin={'l':60,'r':55,'t':55,'b':55})
-            html=pio.to_html(fig,full_html=False,include_plotlyjs=first,config={'responsive':True,'displaylogo':False}); first=False; return html
+
+            fig = make_subplots(
+                specs=[[{'secondary_y': True}]]
+            ) if dual else go.Figure()
+
+            for i, c in enumerate(keys):
+                opts = dict(
+                    x=d['日期'],
+                    y=d[c],
+                    name=c,
+                    hovertext=hover,
+                    hovertemplate='%{x}<br>%{hovertext}<extra></extra>'
+                )
+
+                if line:
+                    trace = go.Scatter(
+                        **opts,
+                        mode='lines+markers',
+                        connectgaps=False
+                    )
+                else:
+                    trace = go.Bar(
+                        **opts,
+                        textposition='none',
+                        marker_color=[
+                            '#d9363e' if v >= 0 else '#16834b'
+                            for v in d[c]
+                        ] if len(keys) == 1 else None
+                    )
+
+                if dual:
+                    fig.add_trace(trace, secondary_y=i == 1)
+                else:
+                    fig.add_trace(trace)
+
+            if dual:
+                fig.update_yaxes(
+                    title_text='億元',
+                    secondary_y=False
+                )
+                fig.update_yaxes(
+                    title_text='%',
+                    secondary_y=True
+                )
+
+            fig.update_layout(
+                title=title,
+                template='plotly_white',
+                height=370,
+                barmode='group',
+                hovermode='closest',
+                xaxis={
+                    'type': 'category',
+                    'nticks': 12
+                },
+                margin={
+                    'l': 60,
+                    'r': 55,
+                    't': 55,
+                    'b': 55
+                }
+            )
+
+            html = pio.to_html(
+                fig,
+                full_html=False,
+                include_plotlyjs=first,
+                config={
+                    'responsive': True,
+                    'displaylogo': False
+                }
+            )
+
+            first = False
+            return html
         def fmt(c,unit=''):
             v=r[c]; return '—' if pd.isna(v) else f'{v:,.0f}{unit}' if unit=='張' else f'{v:,.2f}{unit}'
         metrics=[('收盤指數','收盤指數','點'),('指數日漲跌','指數日%','%'),('融資餘額','融資餘額','億元'),('融資日增減','融資日變動','億元'),('融券餘額','融券餘額','張'),('融券日增減','融券日變動','張'),('外資買賣差額','外資買賣差額','億元'),('外資累計買賣差額','外資累計買賣差額','億元')]
