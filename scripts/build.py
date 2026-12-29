@@ -104,6 +104,29 @@ def build(out):
             waves.append(f'<h3>{name}波段比較</h3>'+pd.DataFrame(rows,columns=['起日','迄日','起指數','迄指數','起'+name,'迄'+name,'指數%',name+'%','背離pp']).to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—'))
         views['waves']='<p>沿用原版：全期最低收盤及其後最高收盤為轉折。</p>'+''.join(waves)
         views['daily']=d.to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—')
-        panels.append(f'<section class="market" id="{mid}"><h2>{m}｜{len(d)}交易日｜{r["日期"]}</h2>'+''.join(f'<div class="view" data-panel="{key}"'+(' hidden' if key!='overview' else '')+'>'+val+'</div>' for key,val in views.items())+'</section>')
-    status=f'固定基準 2026/10/06｜資料截至 {out["taiex"].index[-1]}｜歷史種子未全數獨立核實；融券、外資及當沖缺漏以空白表示；外資及當沖抓取尚未接通。'
-    return Path(__file__).with_name('template.html').read_text(encoding='utf-8').replace('{{STATUS}}',status).replace('{{PANELS}}',''.join(panels))
+        panels.append(
+            f'<section class="market" id="{mid}">'
+            f'<h2>{m}｜{len(d)}交易日｜{r["日期"]}</h2>'
+            + ''.join(
+                f'<div class="view" data-panel="{key}"'
+                + (' hidden' if key != 'overview' else '')
+                + '>' + val + '</div>'
+                for key, val in views.items()
+            )
+            + '</section>'
+        )
+
+    status = (
+        f'固定基準 2026/10/06｜'
+        f'資料截至 {out["taiex"].index[-1]}｜'
+        '上市與上櫃分開統計｜'
+        '缺漏資料以空白表示'
+    )
+
+    return (
+        Path(__file__)
+        .with_name('template.html')
+        .read_text(encoding='utf-8')
+        .replace('{{STATUS}}', status)
+        .replace('{{PANELS}}', ''.join(panels))
+    )
