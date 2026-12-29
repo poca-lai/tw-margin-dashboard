@@ -2,20 +2,42 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
+from plotly.subplots import make_subplots
 
 def build(out):
-    panels=[]
-    for j,(k,d) in enumerate(out.items()):
-        m,mid=('上市','tw') if k=='taiex' else ('上櫃','ot'); d=d.reset_index(); cols=list(d.columns[1:]); hover=['<br>'.join(f'{c}: {v:,.2f}' if pd.notna(v) else f'{c}: —' for c,v in r.items() if c!='日期') for _,r in d.iterrows()]; charts=[]
-        for n,(title,keys,line) in enumerate([('累計變動（%）',['指數累計%','融資累計%'],True),('每日融資增減（億元）',['融資日變動'],False),('每日變動率（%）',['指數日%','融資日%'],False)]):
-            fig=go.Figure()
-            for c in keys:
-                cls=go.Scatter if line else go.Bar; fig.add_trace(cls(x=d['日期'],y=d[c],name=c,text=hover,hovertemplate='%{x}<br>%{text}<extra></extra>',**({'mode':'lines+markers'} if line else {})))
-            fig.update_layout(title=title,template='plotly_white',height=370,barmode='group',xaxis={'type':'category','nticks':12},margin={'l':60,'r':20,'t':55,'b':55});charts.append(pio.to_html(fig,full_html=False,include_plotlyjs=(j==0 and n==0)))
-        low=d['收盤指數'].idxmin();high=d.loc[low:,'收盤指數'].idxmax();pts=sorted(set([0,low,high,len(d)-1]));rows=[]
-        for a,b in zip(pts,pts[1:]):
-            x,y=d.iloc[a],d.iloc[b];ip=(y['收盤指數']/x['收盤指數']-1)*100;mp=(y['融資餘額']/x['融資餘額']-1)*100;rows.append([x['日期'],y['日期'],x['收盤指數'],y['收盤指數'],x['融資餘額'],y['融資餘額'],ip,mp,mp-ip])
-        wave=pd.DataFrame(rows,columns=['起日','迄日','起指數','迄指數','起融資','迄融資','指數%','融資%','背離pp']).to_html(index=False,float_format=lambda x:f'{x:,.2f}')
-        daily=d.to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—');panels.append(f'<section class="market" id="{mid}"><h2>{m}｜{len(d)}交易日</h2><div class="view" data-panel="charts">'+''.join(charts)+f'</div><div class="view" data-panel="waves" hidden><p>全期最低收盤及其後最高收盤為轉折</p>{wave}</div><div class="view" data-panel="daily" hidden>{daily}</div></section>')
-    status=f'固定基準 2026/10/06｜資料截至 {out["taiex"].index[-1]}｜歷史種子來自原始影片、JSON及補值，未全數獨立核實；新資料採 TWSE / TPEx 官方報表。首日融資日變動未取得。'
-    return Path(__file__).with_name('template.html').read_text().replace('{{STATUS}}',status).replace('{{PANELS}}',''.join(panels))
+    panels=[]; first=True
+    for k,f in out.items():
+        m,mid=('上市','tw') if k=='taiex' else ('上櫃','ot'); d=f.reset_index(); r=d.iloc[-1]
+        hover=['<br>'.join(f'{c}: {v:,.2f}' if pd.notna(v) else f'{c}: —' for c,v in row.items() if c!='日期') for _,row in d.iterrows()]
+        def chart(title,keys,line=False,dual=False):
+            nonlocal first
+            fig=make_subplots(specs=[[{'secondary_y':True}]]) if dual else go.Figure()
+            for i,c in enumerate(keys):
+                opts=dict(x=d['日期'],y=d[c],name=c,text=hover,hovertemplate='%{x}<br>%{text}<extra></extra>')
+                trace=go.Scatter(**opts,mode='lines+markers',connectgaps=False) if line else go.Bar(**opts,marker_color=['#d9363e' if v>=0 else '#16834b' for v in d[c]] if len(keys)==1 else None)
+                if dual: fig.add_trace(trace,secondary_y=i==1)
+                else: fig.add_trace(trace)
+            if dual: fig.update_yaxes(title_text='億元',secondary_y=False); fig.update_yaxes(title_text='%',secondary_y=True)
+            fig.update_layout(title=title,template='plotly_white',height=370,barmode='group',xaxis={'type':'category','nticks':12},margin={'l':60,'r':55,'t':55,'b':55})
+            html=pio.to_html(fig,full_html=False,include_plotlyjs=first,config={'responsive':True,'displaylogo':False}); first=False; return html
+        def fmt(c,unit=''):
+            v=r[c]; return f'{v:,.0f}{unit}' if unit=='張' else f'{v:,.2f}{unit}'
+        metrics=[('收盤指數','收盤指數','點'),('指數日漲跌','指數日%','%'),('融資餘額','融資餘額','億元'),('融資日增減','融資日變動','億元'),('融券餘額','融券餘額','張'),('融券日增減','融券日變動','張'),('外資買賣差額','外資買賣差額','億元'),('外資累計買賣差額','外資累計買賣差額','億元')]
+        overview='<div class="summary-grid">'+''.join(f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{fmt(c,u)}</div></div>' for label,c,u in metrics)+'</div>'
+        overview+=f'<div class="daytrade-box">當日沖銷比例（買進 ～ 賣出）<div class="daytrade-value">{fmt("當沖買進比重","%")} ～ {fmt("當沖賣出比重","%")}</div>當日沖銷交易總買進成交金額占市場比重 ～ 當日沖銷交易總賣出成交金額占市場比重</div>'
+        views={'overview':overview}
+        for name,panel,unit in [('融資','charts','億元'),('融券','short','張')]:
+            views[panel]=chart(f'指數與{name}累計變動（%）',['指數累計%',name+'累計%'],True)+chart(f'每日{name}增減（{unit}）',[name+'日變動'])+chart(f'每日指數與{name}變動率（%）',['指數日%',name+'日%'])
+        views['foreign']=chart('每日外資買賣差額（億元）',['外資買賣差額'])+chart('外資累計買賣差額與指數',['外資累計買賣差額','指數累計%'],True,True)
+        views['daytrade']=chart('每日當沖買進與賣出成交金額占比（%）',['當沖買進比重','當沖賣出比重'],True)
+        low=d['收盤指數'].idxmin(); high=d.loc[low:,'收盤指數'].idxmax(); pts=sorted(set([0,low,high,len(d)-1])); waves=[]
+        for name in ['融資','融券']:
+            rows=[]
+            for a,b in zip(pts,pts[1:]):
+                x,y=d.iloc[a],d.iloc[b]; c=name+'餘額'; ip=(y['收盤指數']/x['收盤指數']-1)*100; mp=(y[c]/x[c]-1)*100 if x[c]!=0 else float('nan'); rows.append([x['日期'],y['日期'],x['收盤指數'],y['收盤指數'],x[c],y[c],ip,mp,mp-ip])
+            waves.append(f'<h3>{name}波段比較</h3>'+pd.DataFrame(rows,columns=['起日','迄日','起指數','迄指數','起'+name,'迄'+name,'指數%',name+'%','背離pp']).to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—'))
+        views['waves']='<p>沿用原版：全期最低收盤及其後最高收盤為轉折。</p>'+''.join(waves)
+        views['daily']=d.to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—')
+        panels.append(f'<section class="market" id="{mid}"><h2>{m}｜{len(d)}交易日｜{r["日期"]}</h2>'+''.join(f'<div class="view" data-panel="{key}"'+(' hidden' if key!='overview' else '')+'>'+val+'</div>' for key,val in views.items())+'</section>')
+    status=f'固定基準 2026/10/06｜資料截至 {out["taiex"].index[-1]}｜歷史種子未全數獨立核實；新增資料採官方報表。當沖資料可能於 T+2 修訂。'
+    return Path(__file__).with_name('template.html').read_text(encoding='utf-8').replace('{{STATUS}}',status).replace('{{PANELS}}',''.join(panels))
