@@ -53,56 +53,15 @@ def credit(d,k):
     if '融資餘額' not in found: raise ValueError(f'Margin missing {k} {d}')
     return found
 
-def calc(f):
-    f=f.sort_index(); first=f.iloc[0].copy()
-    for name,col in [('指數','收盤指數'),('融資','融資餘額'),('融券','融券餘額')]:
-        p=f[col]; f[name+'日變動']=p.diff(); f[name+'日%']=p.pct_change(fill_method=None)*100
-        for c in [name+'日變動',name+'日%']: f.loc[f.index[0],c]=first.get(c,float('nan'))
-        f[name+'累計%']=(p/p.iloc[0]-1)*100 if pd.notna(p.iloc[0]) and p.iloc[0]!=0 else float('nan')
-    f['背離pp']=f['融資累計%']-f['指數累計%']; f['融券背離pp']=f['融券累計%']-f['指數累計%']
-    f['外資累計買賣差額']=f['外資買賣差額'].cumsum(skipna=False)
-    return f
-
-def load():
-    out={k:pd.read_csv(ROOT/'data'/f'{k}.csv',index_col='日期') for k in ['taiex','otc']}
-    for f in out.values():
-        for c in RAW:
-            if c not in f: f[c]=float('nan')
-    return out
-
-def validate(out):
-    a,b=out.values()
-    if not (a.index.equals(b.index) and a.index.is_unique and a.index.is_monotonic_increasing and a.index[0]==BASE): raise ValueError('History dates mismatch')
-    for f in out.values():
-        if not (f[['收盤指數','融資餘額']]>0).all().all(): raise ValueError('Invalid core data')
-
-def update(out):
-    today=dt.datetime.now(ZoneInfo('Asia/Taipei')).date(); last=dt.date.fromisoformat(out['taiex'].index[-1]); start=max(dt.date.fromisoformat(BASE),last-dt.timedelta(days=7)); month=start.replace(day=1); ix={k:{} for k in out}
-    while month<=today:
-        for k in out: ix[k].update(indices(month,k))
-        month=(month.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
-    for d in sorted(x for x in ix['taiex'] if start<=x<=today):
-        if d not in ix['otc']: print(f'[WAIT] OTC index {d}',flush=True); break
-        try: amounts={k:credit(d,k) for k in out}
-        except Exception as e:
-            print(f'[WAIT] credit {d}: {e}',flush=True); break
-        for k,f in out.items():
-            f.loc[d.isoformat(),'收盤指數']=ix[k][d]
-            for c,(current,previous) in amounts[k].items():
-                f.loc[d.isoformat(),c]=current
-                prev=max((x for x in ix[k] if x<d),default=None)
-                if prev and prev.isoformat() in f.index: f.loc[prev.isoformat(),c]=previous
-        print(f'[UPDATED] {d}',flush=True)
-    return out
-
-if __name__=='__main__':
-    ap=argparse.ArgumentParser(); ap.add_argument('--build-only',action='store_true'); args=ap.parse_args()
-    out=load(); validate(out)
-    if not args.build_only: out=update(out)
-    out={k:calc(f) for k,f in out.items()}; validate(out)
-    from build import build
-    html=build(out)
-    if not args.build_only:
-        for k,f in out.items(): f.to_csv(ROOT/'data'/f'{k}.csv',encoding='utf-8-sig')
-    (ROOT/'website'/'index.html').write_text(html,encoding='utf-8')
-    print('Success',len(out['taiex']),out['taiex'].index[-1],flush=True)
+def foreign(d,k):
+    if k=='taiex':
+        s=soup_for('https://www.twse.com.tw/rwd/zh/fund/BFI82U',{'dayDate':d.strftime('%Y%m%d'),'type':'day','response':'html'},d)
+    else:
+        s=soup_for('https://www.tpex.org.tw/web/stock/3insti/3insti_summary/3itrdsum_result.php',{'l':'zh-tw','t':'D','p':'1','d':roc(d),'o':'htm'},d)
+    for table in s.select('table'):
+        text=table.get_text(' ',strip=True); context=table.find_previous(['caption','h2','h3','h4']); text+=' '+(context.get_text(' ',strip=True) if context else '')
+        # Never infer an unknown currency scale for OTC.
+        unit=1e8 if k=='taiex' else None
+        if k=='otc':
+            for pat,scale in [(r'單位\s*[:：]?\s*[仟千]元',1e5),(r'單位\s*[:：]?\s*百萬元',100),(r'單位\s*[:：]?\s*元',1e8)]:
+                if re.search(pat,text): unit=scale; break
