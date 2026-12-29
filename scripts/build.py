@@ -21,7 +21,7 @@ def build(out):
             fig.update_layout(title=title,template='plotly_white',height=370,barmode='group',xaxis={'type':'category','nticks':12},margin={'l':60,'r':55,'t':55,'b':55})
             html=pio.to_html(fig,full_html=False,include_plotlyjs=first,config={'responsive':True,'displaylogo':False}); first=False; return html
         def fmt(c,unit=''):
-            v=r[c]; return f'{v:,.0f}{unit}' if unit=='張' else f'{v:,.2f}{unit}'
+            v=r[c]; return '—' if pd.isna(v) else f'{v:,.0f}{unit}' if unit=='張' else f'{v:,.2f}{unit}'
         metrics=[('收盤指數','收盤指數','點'),('指數日漲跌','指數日%','%'),('融資餘額','融資餘額','億元'),('融資日增減','融資日變動','億元'),('融券餘額','融券餘額','張'),('融券日增減','融券日變動','張'),('外資買賣差額','外資買賣差額','億元'),('外資累計買賣差額','外資累計買賣差額','億元')]
         overview='<div class="summary-grid">'+''.join(f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{fmt(c,u)}</div></div>' for label,c,u in metrics)+'</div>'
         overview+=f'<div class="daytrade-box">當日沖銷比例（買進 ～ 賣出）<div class="daytrade-value">{fmt("當沖買進比重","%")} ～ {fmt("當沖賣出比重","%")}</div>當日沖銷交易總買進成交金額占市場比重 ～ 當日沖銷交易總賣出成交金額占市場比重</div>'
@@ -39,5 +39,5 @@ def build(out):
         views['waves']='<p>沿用原版：全期最低收盤及其後最高收盤為轉折。</p>'+''.join(waves)
         views['daily']=d.to_html(index=False,float_format=lambda x:f'{x:,.2f}',na_rep='—')
         panels.append(f'<section class="market" id="{mid}"><h2>{m}｜{len(d)}交易日｜{r["日期"]}</h2>'+''.join(f'<div class="view" data-panel="{key}"'+(' hidden' if key!='overview' else '')+'>'+val+'</div>' for key,val in views.items())+'</section>')
-    status=f'固定基準 2026/10/06｜資料截至 {out["taiex"].index[-1]}｜歷史種子未全數獨立核實；新增資料採官方報表。當沖資料可能於 T+2 修訂。'
+    status=f'固定基準 2026/10/06｜資料截至 {out["taiex"].index[-1]}｜歷史種子未全數獨立核實；融券、外資及當沖缺漏以空白表示；外資及當沖抓取尚未接通。'
     return Path(__file__).with_name('template.html').read_text(encoding='utf-8').replace('{{STATUS}}',status).replace('{{PANELS}}',''.join(panels))
