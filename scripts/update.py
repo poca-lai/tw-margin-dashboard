@@ -133,10 +133,12 @@ def load():
     return out
 
 def validate(out):
-    a,b=out.values()
-    if not (a.index.equals(b.index) and a.index.is_unique and a.index.is_monotonic_increasing and a.index[0]==BASE): raise ValueError('History dates mismatch')
-    for f in out.values():
-        if not (f[['收盤指數','融資餘額']]>0).all().all(): raise ValueError('Invalid core data')
+    for k,f in out.items():
+        if f.empty or not f.index.is_unique or not f.index.is_monotonic_increasing or f.index[0]!=BASE:
+            raise ValueError(f'Invalid history dates {k}')
+        for c in ['收盤指數','融資餘額']:
+            if not (f[c].dropna()>0).all(): raise ValueError(f'Invalid {k} {c}')
+        if f[RAW].isna().all(axis=1).any(): raise ValueError(f'Empty history row {k}')
 
 def fill_missing(f,key,c,v):
     if pd.notna(v) and (key not in f.index or pd.isna(f.loc[key,c])):
@@ -171,56 +173,60 @@ def update(out):
     started=time.monotonic()
     today=dt.datetime.now(ZoneInfo('Asia/Taipei')).date()
     base=dt.date.fromisoformat(BASE)
-    last=dt.date.fromisoformat(out['taiex'].index[-1])
     ix={k:{} for k in out}; day={k:{} for k in out}
-    # Existing dates are authoritative; discover new dates only from latest month onward.
-    month=last.replace(day=1)
-    while month<=today:
-        for k in out:
-            try: ix[k].update(indices(month,k))
-            except Exception as e: print(f'[WAIT INDEX] {k} {month}: {e}',flush=True)
-        month=(month.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
-    dates={dt.date.fromisoformat(x) for x in out['taiex'].index}
-    dates.update(d for d in ix['taiex'].keys() & ix['otc'].keys() if last<d<=today)
+    dates={k:{dt.date.fromisoformat(x) for x in f.index} for k,f in out.items()}
+    for k,f in out.items():
+        last=max(dates[k]); month=last.replace(day=1)
+        missing=f.index[f['收盤指數'].isna()]
+        months={dt.date.fromisoformat(x).replace(day=1) for x in missing}
+        while month<=today:
+            months.add(month); month=(month.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
+        for m in sorted(months):
+            try: ix[k].update(indices(m,k))
+            except Exception as e: print(f'[WAIT INDEX] {k} {m}: {e}',flush=True)
+        dates[k].update(d for d,v in ix[k].items() if base<=d<=today and pd.notna(v) and v>0)
+        print(f'[INDEX] {k} latest={max(ix[k],default=None)} today={today}',flush=True)
+        if today.weekday()<5 and today not in dates[k]: print(f'[WAIT INDEX DATE] {k} {today}',flush=True)
     short={}
-    if out['otc']['融券餘額'].isna().any() or any(d>last for d in dates):
+    f=out['otc']
+    if f['融券餘額'].isna().any() or any(d.isoformat() not in f.index for d in dates['otc']):
         try: short=moneydj_short(); print(f'[MONEYDJ] {len(short)} rows',flush=True)
         except Exception as e: print(f'[WAIT MONEYDJ] {e}',flush=True)
-    # One monthly request per market only when daytrade fields are missing.
     for k,f in out.items():
-        months={d.replace(day=1) for d in dates if d.isoformat() not in f.index or f.loc[d.isoformat(),RAW[6:8]].isna().any()}
+        months={d.replace(day=1) for d in dates[k] if d.isoformat() not in f.index or f.loc[d.isoformat(),RAW[6:8]].isna().any()}
         for m in sorted(months):
             try: day[k].update(daytrade_month(m,k))
             except Exception as e: print(f'[WAIT DAYTRADE] {k} {m}: {e}',flush=True)
     skipped=0; filled=0
-    for d in sorted(dates):
-        key=d.isoformat(); new=key not in out['taiex'].index
-        core={}
-        for k,f in out.items():
-            need_margin=new or pd.isna(f.loc[key,'融資餘額'])
-            need_short=new or pd.isna(f.loc[key,'融券餘額'])
+    for k,f in out.items():
+        for d in sorted(dates[k]):
+            key=d.isoformat(); before=filled
+            if d in ix[k] and pd.notna(ix[k][d]) and ix[k][d]>0:
+                filled+=fill_missing(f,key,'收盤指數',ix[k][d])
+            if key not in f.index: continue
+            need_margin=pd.isna(f.loc[key,'融資餘額']); need_short=pd.isna(f.loc[key,'融券餘額'])
+            core={}
             if need_margin or (need_short and (k!='otc' or d not in short)):
-                try: core[k]=credit(d,k)
+                try: core=credit(d,k)
                 except Exception as e: print(f'[WAIT CREDIT] {k} {d}: {e}',flush=True)
-            if k=='otc' and need_short and d in short: core.setdefault(k,{})['融券餘額']=short[d]
-        if new and any('融資餘額' not in core.get(k,{}) for k in out): continue
-        before=filled
-        for k,f in out.items():
-            if new: filled+=fill_missing(f,key,'收盤指數',ix[k][d])
-            for c,(current,previous) in core.get(k,{}).items():
+            if k=='otc' and need_short and d in short: core['融券餘額']=short[d]
+            for c,(current,previous) in core.items():
                 filled+=fill_missing(f,key,c,current)
                 if key==BASE and previous>0:
                     name='融資' if c=='融資餘額' else '融券'
-                    filled+=fill_missing(f,key,name+'日變動',current-previous) if name+'日變動' in f.columns else 0
-                    filled+=fill_missing(f,key,name+'日%',(current/previous-1)*100) if name+'日%' in f.columns else 0
+                    for suffix,v in [('日變動',current-previous),('日%',(current/previous-1)*100)]:
+                        if name+suffix in f.columns: fill_missing(f,key,name+suffix,v)
             if f.loc[key,INST].isna().any():
                 try:
                     for c,v in foreign(d,k).items(): filled+=fill_missing(f,key,c,v)
                 except Exception as e: print(f'[WAIT FOREIGN] {k} {d}: {e}',flush=True)
             if d in day[k]:
                 for c,v in zip(RAW[6:8],day[k][d]): filled+=fill_missing(f,key,c,v)
-        if filled==before: skipped+=1
-        print(f'[DAY] {d} filled={filled-before}',flush=True)
+            if filled==before: skipped+=1
+            pending=[c for c in RAW if pd.isna(f.loc[key,c])]
+            if pending: print(f'[PENDING] {k} {d}: {pending}',flush=True)
+            print(f'[DAY] {k} {d} filled={filled-before}',flush=True)
+        out[k]=f.sort_index()
     for k,f in out.items():
         for c in RAW: print(f'[COVERAGE] {k} {c}: {f[c].notna().sum()}/{len(f)} latest={f[c].last_valid_index()}',flush=True)
     print(f'[SUMMARY] filled={filled} unchanged_days={skipped} elapsed={time.monotonic()-started:.1f}s',flush=True)
