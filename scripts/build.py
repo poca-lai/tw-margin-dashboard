@@ -95,9 +95,10 @@ def build(out):
         metrics=[('收盤指數','收盤指數','點'),('指數日漲跌','指數日%','%'),('融資餘額','融資餘額','億元'),('融資日增減','融資日變動','億元'),('融券餘額','融券餘額','張'),('融券日增減','融券日變動','張'),('外資買賣差額','外資買賣差額','億元'),('外資累計買賣差額','外資累計買賣差額','億元')]
         for n in ['投信','自營商']:
             metrics.extend([(n+'買賣差額',n+'買賣差額','億元'),(n+'累計買賣差額',n+'累計買賣差額','億元')])
+        coverage='<p>各欄位最新有效日期（未公布不補零）：</p>'+pd.DataFrame([(c,f[c].last_valid_index() or '—') for c in ['收盤指數','融資餘額','融券餘額','外資買賣差額','投信買賣差額','自營商買賣差額','當沖買進比重','當沖賣出比重']],columns=['項目','最新日期']).to_html(index=False)
         overview='<div class="summary-grid">'+''.join(f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{fmt(c,u)}</div></div>' for label,c,u in metrics)+'</div>'
         overview+=f'<div class="daytrade-box">當日沖銷比例（買進 ～ 賣出）<div class="daytrade-value">{fmt("當沖買進比重","%")} ～ {fmt("當沖賣出比重","%")}</div>當日沖銷交易總買進成交金額占市場比重 ～ 當日沖銷交易總賣出成交金額占市場比重</div>'
-        views={'overview':overview}
+        views={'overview':overview+coverage}
         for name,panel,unit in [('融資','charts','億元'),('融券','short','張')]:
             views[panel]=chart(f'指數與{name}累計變動（%）',['指數累計%',name+'累計%'],True)+chart(f'每日{name}增減（{unit}）',[name+'日變動'])+chart(f'每日指數與{name}變動率（%）',['指數日%',name+'日%'])
         names=['外資','投信','自營商']
@@ -127,9 +128,9 @@ def build(out):
 
     status = (
         f'固定基準 2026/10/06｜'
-        f'資料截至 {out["taiex"].index[-1]}｜'
+        f'上市截至 {out["taiex"].index[-1]}｜上櫃截至 {out["otc"].index[-1]}｜'
         '上市與上櫃分開統計｜'
-        '缺漏資料以空白表示'
+        '缺漏資料以 — 表示'
     )
 
     return (
