@@ -126,26 +126,28 @@ def fill_missing(f,key,c,v):
         return True
     return False
 
+def parse_moneydj_short(payload):
+    result=payload['ResultSet']
+    if int(result['StatusCode']) != 0 or result['TAGID'].lower() != 'afterhours-market0002-2':
+        raise ValueError('MoneyDJ status or market mismatch')
+    balances={}
+    for row in result['Result']:
+        d=dateparse(row['V1']); v=num(row['V4'])
+        if not (v>=0 and v.is_integer()): raise ValueError(f'Invalid short balance {d}')
+        if d in balances: raise ValueError(f'Duplicate MoneyDJ date {d}')
+        balances[d]=v
+    if not balances: raise ValueError('Empty MoneyDJ result')
+    dates=sorted(balances)
+    return {d:(balances[d], balances[dates[i-1]] if i else float('nan')) for i,d in enumerate(dates)}
+
 def moneydj_short():
-    # Only accept a table explicitly identifying the OTC market and units.
-    url='https://pscnetsecrwd.moneydj.com/b2brwd/page/afterHours/market/0002'
-    s=BeautifulSoup(get(url,{}).content,'html.parser')
-    out={}
-    for table in s.select('table'):
-        context=table.get_text(' ',strip=True)
-        if '上櫃' not in context and '櫃買' not in context: continue
-        if not re.search(r'融券餘額\s*[（(]張[）)]',context): continue
-        year=None
-        for r in rows(table):
-            if len(r)==1 and re.fullmatch(r'20\d{2}',r[0]): year=int(r[0]); continue
-            if len(r)!=5: continue
-            try:
-                d=dateparse(r[0]) if r[0].count('/')==2 else dt.date(year,*map(int,r[0].split('/')))
-                change,bal=num(r[3]),num(r[4])
-                if bal>=0 and bal.is_integer() and change.is_integer(): out[d]=(bal,bal-change)
-            except (ValueError,TypeError): continue
-    if not out: raise ValueError('MoneyDJ OTC table not verified; dynamic API may be required')
-    return out
+    url='https://pscnetsecrwd.moneydj.com/b2brwdCommon/jsondata/3a/b1/8d/twstockdata.xdjjson'
+    params={'x':'afterHours-market0002-2','b':'d','c':61,'revision':'cba958c5-ae0f-4112-a7f0-885334139610'}
+    S.headers['Referer']='https://pscnetsecrwd.moneydj.com/b2brwd/page/afterHours/market/0002'
+    try:
+        return parse_moneydj_short(get(url,params).json())
+    finally:
+        S.headers.pop('Referer',None)
 
 def update(out):
     started=time.monotonic()
