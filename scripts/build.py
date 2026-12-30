@@ -22,7 +22,8 @@ def build(out):
                     y=d[c],
                     name=c,
                     hovertext=hover,
-                    hovertemplate='%{x}<br>%{hovertext}<extra></extra>'
+                    hoverinfo='all',
+                    hovertemplate='%{fullData.name}: %{y:,.2f}<br>%{hovertext}<extra></extra>' if len(keys)==1 else '%{fullData.name}: %{y:,.2f}<extra></extra>'
                 )
 
                 if line:
@@ -61,7 +62,9 @@ def build(out):
                 template='plotly_white',
                 height=370,
                 barmode='group',
-                hovermode='closest',
+                hovermode='x unified',
+                hoverdistance=-1,
+                spikedistance=-1,
                 xaxis={
                     'type': 'category',
                     'nticks': 12
@@ -80,7 +83,8 @@ def build(out):
                 include_plotlyjs=first,
                 config={
                     'responsive': True,
-                    'displaylogo': False
+                    'displaylogo': False,
+                    'staticPlot': False
                 }
             )
 
