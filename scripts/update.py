@@ -9,12 +9,12 @@ BASE='2026-10-06'
 S=requests.Session(); S.headers.update({'User-Agent':'Mozilla/5.0','Accept-Language':'zh-TW,zh;q=0.9'})
 RAW=['收盤指數','融資餘額','融券餘額','外資買進','外資賣出','外資買賣差額','當沖買進比重','當沖賣出比重']
 def get(url,params):
-    for i in range(3):
+    for i in range(2):
         try:
             time.sleep(3 if 'tpex.org.tw' in url else 1)
-            r=S.get(url,params=params,timeout=(15,60)); r.raise_for_status(); return r
+            r=S.get(url,params=params,timeout=(8,20)); r.raise_for_status(); return r
         except requests.RequestException:
-            if i==2: raise
+            if i==1: raise
             time.sleep(5*(i+1))
 def num(v):
     s=str(v).replace(',','').replace('%','').strip(); return float(s)
@@ -61,11 +61,11 @@ def foreign(d,k):
     else:
         s=soup_for('https://www.tpex.org.tw/web/stock/3insti/3insti_summary/3itrdsum_result.php',{'l':'zh-tw','t':'D','p':'1','d':roc(d),'o':'htm'},d)
     for table in s.select('table'):
-        text=table.get_text(' ',strip=True); context=table.find_previous(['caption','h2','h3','h4']); text+=' '+(context.get_text(' ',strip=True) if context else '')
+        text=table.get_text(' ',strip=True); context=table.find_previous(['caption','h2','h3','h4']); text+=' '+(context.get_text(' ',strip=True) if context else '')+' '+s.get_text(' ',strip=True)
         # Never infer an unknown currency scale for OTC.
         unit=1e8 if k=='taiex' else None
         if k=='otc':
-            header=re.sub(r'\s','', ' '.join(c.get_text(' ',strip=True) for c in table.select('th')))
+            header=re.sub(r'\s','', ' '.join(c.get_text(' ',strip=True) for c in table.select('th, tr:first-child td')))
             if re.search(r'買進金額[（(]元[）)]',header) and re.search(r'賣出金額[（(]元[）)]',header): unit=1e8
             for pat,scale in [(r'單位\s*[:：]?\s*[仟千]元',1e5),(r'單位\s*[:：]?\s*百萬元',100),(r'單位\s*[:：]?\s*元',1e8)]:
                 if re.search(pat,text): unit=scale; break
@@ -120,44 +120,90 @@ def validate(out):
     for f in out.values():
         if not (f[['收盤指數','融資餘額']]>0).all().all(): raise ValueError('Invalid core data')
 
+def fill_missing(f,key,c,v):
+    if pd.notna(v) and (key not in f.index or pd.isna(f.loc[key,c])):
+        f.loc[key,c]=v
+        return True
+    return False
+
+def moneydj_short():
+    # Only accept a table explicitly identifying the OTC market and units.
+    url='https://pscnetsecrwd.moneydj.com/b2brwd/page/afterHours/market/0002'
+    s=BeautifulSoup(get(url,{}).content,'html.parser')
+    out={}
+    for table in s.select('table'):
+        context=table.get_text(' ',strip=True)
+        if '上櫃' not in context and '櫃買' not in context: continue
+        if not re.search(r'融券餘額\s*[（(]張[）)]',context): continue
+        year=None
+        for r in rows(table):
+            if len(r)==1 and re.fullmatch(r'20\d{2}',r[0]): year=int(r[0]); continue
+            if len(r)!=5: continue
+            try:
+                d=dateparse(r[0]) if r[0].count('/')==2 else dt.date(year,*map(int,r[0].split('/')))
+                change,bal=num(r[3]),num(r[4])
+                if bal>=0 and bal.is_integer() and change.is_integer(): out[d]=(bal,bal-change)
+            except (ValueError,TypeError): continue
+    if not out: raise ValueError('MoneyDJ OTC table not verified; dynamic API may be required')
+    return out
+
 def update(out):
+    started=time.monotonic()
     today=dt.datetime.now(ZoneInfo('Asia/Taipei')).date()
-    base=dt.date.fromisoformat(BASE); month=base.replace(day=1)
+    base=dt.date.fromisoformat(BASE)
+    last=dt.date.fromisoformat(out['taiex'].index[-1])
     ix={k:{} for k in out}; day={k:{} for k in out}
+    # Existing dates are authoritative; discover new dates only from latest month onward.
+    month=last.replace(day=1)
     while month<=today:
         for k in out:
-            ix[k].update(indices(month,k))
-            try: day[k].update(daytrade_month(month,k))
-            except Exception as e: print(f'[WAIT DAYTRADE] {k} {month}: {e}',flush=True)
+            try: ix[k].update(indices(month,k))
+            except Exception as e: print(f'[WAIT INDEX] {k} {month}: {e}',flush=True)
         month=(month.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
-    for d in sorted(x for x in ix['taiex'] if base<=x<=today):
-        key=d.isoformat(); recent=d>=today-dt.timedelta(days=7)
-        if d not in ix['otc']: print(f'[WAIT INDEX] {d}',flush=True); continue
+    dates={dt.date.fromisoformat(x) for x in out['taiex'].index}
+    dates.update(d for d in ix['taiex'].keys() & ix['otc'].keys() if last<d<=today)
+    short={}
+    if out['otc']['融券餘額'].isna().any() or any(d>last for d in dates):
+        try: short=moneydj_short(); print(f'[MONEYDJ] {len(short)} rows',flush=True)
+        except Exception as e: print(f'[WAIT MONEYDJ] {e}',flush=True)
+    # One monthly request per market only when daytrade fields are missing.
+    for k,f in out.items():
+        months={d.replace(day=1) for d in dates if d.isoformat() not in f.index or f.loc[d.isoformat(),RAW[6:8]].isna().any()}
+        for m in sorted(months):
+            try: day[k].update(daytrade_month(m,k))
+            except Exception as e: print(f'[WAIT DAYTRADE] {k} {m}: {e}',flush=True)
+    skipped=0; filled=0
+    for d in sorted(dates):
+        key=d.isoformat(); new=key not in out['taiex'].index
         core={}
         for k,f in out.items():
-            if key not in f.index or recent or pd.isna(f.loc[key,'融券餘額']):
+            need_margin=new or pd.isna(f.loc[key,'融資餘額'])
+            need_short=new or pd.isna(f.loc[key,'融券餘額'])
+            if need_margin or (need_short and (k!='otc' or d not in short)):
                 try: core[k]=credit(d,k)
                 except Exception as e: print(f'[WAIT CREDIT] {k} {d}: {e}',flush=True)
-        if key not in out['taiex'].index and len(core)!=2: continue
+            if k=='otc' and need_short and d in short: core.setdefault(k,{})['融券餘額']=short[d]
+        if new and any('融資餘額' not in core.get(k,{}) for k in out): continue
+        before=filled
         for k,f in out.items():
-            f.loc[key,'收盤指數']=ix[k][d]
+            if new: filled+=fill_missing(f,key,'收盤指數',ix[k][d])
             for c,(current,previous) in core.get(k,{}).items():
-                f.loc[key,c]=current
-                prev=max((x for x in ix[k] if x<d),default=None)
-                if prev and prev.isoformat() in f.index: f.loc[prev.isoformat(),c]=previous
+                filled+=fill_missing(f,key,c,current)
                 if key==BASE and previous>0:
                     name='融資' if c=='融資餘額' else '融券'
-                    f.loc[key,name+'日變動']=current-previous
-                    f.loc[key,name+'日%']=(current/previous-1)*100
-            if recent or f.loc[key,RAW[3:6]].isna().any():
+                    filled+=fill_missing(f,key,name+'日變動',current-previous) if name+'日變動' in f.columns else 0
+                    filled+=fill_missing(f,key,name+'日%',(current/previous-1)*100) if name+'日%' in f.columns else 0
+            if f.loc[key,RAW[3:6]].isna().any():
                 try:
-                    for c,v in foreign(d,k).items(): f.loc[key,c]=v
+                    for c,v in foreign(d,k).items(): filled+=fill_missing(f,key,c,v)
                 except Exception as e: print(f'[WAIT FOREIGN] {k} {d}: {e}',flush=True)
-            if d in day[k]: f.loc[key,RAW[6:8]]=day[k][d]
-            elif recent or f.loc[key,RAW[6:8]].isna().any(): print(f'[WAIT DAYTRADE DATE] {k} {d}',flush=True)
-        print(f'[UPDATED] {d}',flush=True)
+            if d in day[k]:
+                for c,v in zip(RAW[6:8],day[k][d]): filled+=fill_missing(f,key,c,v)
+        if filled==before: skipped+=1
+        print(f'[DAY] {d} filled={filled-before}',flush=True)
     for k,f in out.items():
         for c in RAW: print(f'[COVERAGE] {k} {c}: {f[c].notna().sum()}/{len(f)} latest={f[c].last_valid_index()}',flush=True)
+    print(f'[SUMMARY] filled={filled} unchanged_days={skipped} elapsed={time.monotonic()-started:.1f}s',flush=True)
     return out
 
 if __name__=='__main__':
