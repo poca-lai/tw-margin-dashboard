@@ -89,12 +89,17 @@ def build(out):
         def fmt(c,unit=''):
             v=r[c]; return '—' if pd.isna(v) else f'{v:,.0f}{unit}' if unit=='張' else f'{v:,.2f}{unit}'
         metrics=[('收盤指數','收盤指數','點'),('指數日漲跌','指數日%','%'),('融資餘額','融資餘額','億元'),('融資日增減','融資日變動','億元'),('融券餘額','融券餘額','張'),('融券日增減','融券日變動','張'),('外資買賣差額','外資買賣差額','億元'),('外資累計買賣差額','外資累計買賣差額','億元')]
+        for n in ['投信','自營商']:
+            metrics.extend([(n+'買賣差額',n+'買賣差額','億元'),(n+'累計買賣差額',n+'累計買賣差額','億元')])
         overview='<div class="summary-grid">'+''.join(f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{fmt(c,u)}</div></div>' for label,c,u in metrics)+'</div>'
         overview+=f'<div class="daytrade-box">當日沖銷比例（買進 ～ 賣出）<div class="daytrade-value">{fmt("當沖買進比重","%")} ～ {fmt("當沖賣出比重","%")}</div>當日沖銷交易總買進成交金額占市場比重 ～ 當日沖銷交易總賣出成交金額占市場比重</div>'
         views={'overview':overview}
         for name,panel,unit in [('融資','charts','億元'),('融券','short','張')]:
             views[panel]=chart(f'指數與{name}累計變動（%）',['指數累計%',name+'累計%'],True)+chart(f'每日{name}增減（{unit}）',[name+'日變動'])+chart(f'每日指數與{name}變動率（%）',['指數日%',name+'日%'])
-        views['foreign']=chart('每日外資買賣差額（億元）',['外資買賣差額'])+chart('外資累計買賣差額與指數',['外資累計買賣差額','指數累計%'],True,True)
+        names=['外資','投信','自營商']
+        views['foreign']=chart('三大法人每日買賣差額（億元）',[n+'買賣差額' for n in names])+chart('三大法人累計買賣差額（億元）',[n+'累計買賣差額' for n in names],True)
+        for n in names:
+            views['foreign']+=chart(f'每日{n}買賣差額（億元）',[n+'買賣差額'])+chart(f'{n}累計買賣差額與指數',[n+'累計買賣差額','指數累計%'],True,True)
         views['daytrade']=chart('每日當沖買進與賣出成交金額占比（%）',['當沖買進比重','當沖賣出比重'],True)
         low=d['收盤指數'].idxmin(); high=d.loc[low:,'收盤指數'].idxmax(); pts=sorted(set([0,low,high,len(d)-1])); waves=[]
         for name in ['融資','融券']:
