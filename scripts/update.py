@@ -8,6 +8,9 @@ ROOT=Path(__file__).resolve().parents[1]
 BASE='2026-10-06'
 S=requests.Session(); S.headers.update({'User-Agent':'Mozilla/5.0','Accept-Language':'zh-TW,zh;q=0.9'})
 RAW=['收盤指數','融資餘額','融券餘額','外資買進','外資賣出','外資買賣差額','當沖買進比重','當沖賣出比重']
+INSTITUTIONS=['外資','投信','自營商']
+INST=[n+c for n in INSTITUTIONS for c in ['買進','賣出','買賣差額']]
+RAW += INST[3:]
 def get(url,params):
     for i in range(2):
         try:
@@ -55,30 +58,45 @@ def credit(d,k):
         print(f'[WAIT SHORT] {k} {d}: labels={[r[0] for r in rows(s) if r and r[0].startswith("融券")][:10]}',flush=True)
     return found
 
+def parse_institutions(s,k):
+    # Only explicit currency units are accepted for OTC.
+    text=s.get_text(' ',strip=True)
+    compact=re.sub(r'\s','',text)
+    unit=1e8 if k=='taiex' else None
+    for pattern,scale in [(r'單位[:：]?(?:新台幣|新臺幣)?[仟千]元',1e5),(r'單位[:：]?(?:新台幣|新臺幣)?百萬元',100),(r'單位[:：]?(?:新台幣|新臺幣)?元',1e8),(r'買進(?:金額)?[（(]元[）)]',1e8)]:
+        if re.search(pattern,compact): unit=scale; break
+    if unit is None: raise ValueError('OTC institution currency unit not confirmed; text='+text[:350])
+    found={}
+    for r in rows(s):
+        if len(r)!=4: continue
+        label=re.sub(r'\s','',r[0]); kind=None
+        if ('外資' in label or '外國' in label) and re.search(r'不(?:含|包括).*自營',label): kind='外資'
+        elif label in ('投信','投信合計','投信基金'): kind='投信'
+        elif label.startswith('自營商'):
+            if '避險' in label: kind='hedge'
+            elif '自行' in label: kind='own'
+            elif label in ('自營商','自營商合計','自營商總計'): kind='自營商'
+        if kind is None: continue
+        try: a,b,c=map(num,r[1:])
+        except ValueError: continue
+        if not (a>=0 and b>=0 and abs(a-b-c)<=1): continue
+        vals=(a,b,c)
+        if kind in found and found[kind]!=vals: raise ValueError('Conflicting institution rows '+kind)
+        found[kind]=vals
+    if '自營商' not in found and 'own' in found and 'hedge' in found:
+        found['自營商']=tuple(a+b for a,b in zip(found['own'],found['hedge']))
+    out={}
+    for n in INSTITUTIONS:
+        if n in found: out.update({n+c:v/unit for c,v in zip(['買進','賣出','買賣差額'],found[n])})
+        else: print(f'[WAIT INSTITUTION ROW] {k} {n}',flush=True)
+    return out
+
 def foreign(d,k):
     if k=='taiex':
         s=soup_for('https://www.twse.com.tw/rwd/zh/fund/BFI82U',{'dayDate':d.strftime('%Y%m%d'),'type':'day','response':'html'},d)
     else:
         s=soup_for('https://www.tpex.org.tw/web/stock/3insti/3insti_summary/3itrdsum_result.php',{'l':'zh-tw','t':'D','p':'1','d':roc(d),'o':'htm'},d)
-    for table in s.select('table'):
-        text=table.get_text(' ',strip=True); context=table.find_previous(['caption','h2','h3','h4']); text+=' '+(context.get_text(' ',strip=True) if context else '')+' '+s.get_text(' ',strip=True)
-        # Never infer an unknown currency scale for OTC.
-        unit=1e8 if k=='taiex' else None
-        if k=='otc':
-            header=re.sub(r'\s','', ' '.join(c.get_text(' ',strip=True) for c in table.select('th, tr:first-child td')))
-            if re.search(r'買進金額[（(]元[）)]',header) and re.search(r'賣出金額[（(]元[）)]',header): unit=1e8
-            for pat,scale in [(r'單位\s*[:：]?\s*[仟千]元',1e5),(r'單位\s*[:：]?\s*百萬元',100),(r'單位\s*[:：]?\s*元',1e8)]:
-                if re.search(pat,text): unit=scale; break
-        for r in rows(table):
-            if len(r)!=4: continue
-            label=re.sub(r'\s','',r[0]);
-            if not ('外資' in label or '外國' in label) or ('自營商' in label and not ('不含' in label or '不包括' in label)): continue
-            if k=='otc' and not re.search(r'不(?:含|包括).*自營',label): continue
-            if unit is None: raise ValueError(f'OTC foreign currency unit not confirmed; header={header}')
-            a,b,c=map(num,r[1:]);
-            if a<0 or b<0 or abs(a-b-c)>1: raise ValueError(f'Foreign totals inconsistent {r}')
-            return dict(zip(RAW[3:6],[a/unit,b/unit,c/unit]))
-    raise ValueError(f'Foreign row missing {k} {d}')
+    return parse_institutions(s,k)
 def daytrade_month(m,k):
     if k=='taiex':
         s=BeautifulSoup(get('https://www.twse.com.tw/exchangeReport/TWTB4U2',{'date':m.strftime('%Y%m%d'),'response':'html','stockNo':''}).content,'html.parser')
@@ -104,7 +122,7 @@ def calc(f):
         for c in [name+'日變動',name+'日%']: f.loc[f.index[0],c]=first.get(c,float('nan'))
         f[name+'累計%']=(p/p.iloc[0]-1)*100 if pd.notna(p.iloc[0]) and p.iloc[0]!=0 else float('nan')
     f['背離pp']=f['融資累計%']-f['指數累計%']; f['融券背離pp']=f['融券累計%']-f['指數累計%']
-    f['外資累計買賣差額']=f['外資買賣差額'].cumsum(skipna=False)
+    for n in INSTITUTIONS: f[n+'累計買賣差額']=f[n+'買賣差額'].cumsum(skipna=False)
     return f
 
 def load():
@@ -195,7 +213,7 @@ def update(out):
                     name='融資' if c=='融資餘額' else '融券'
                     filled+=fill_missing(f,key,name+'日變動',current-previous) if name+'日變動' in f.columns else 0
                     filled+=fill_missing(f,key,name+'日%',(current/previous-1)*100) if name+'日%' in f.columns else 0
-            if f.loc[key,RAW[3:6]].isna().any():
+            if f.loc[key,INST].isna().any():
                 try:
                     for c,v in foreign(d,k).items(): filled+=fill_missing(f,key,c,v)
                 except Exception as e: print(f'[WAIT FOREIGN] {k} {d}: {e}',flush=True)
